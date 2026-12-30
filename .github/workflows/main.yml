@@ -44,14 +44,22 @@ jobs:
       - name: Write key
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         run: |
-          echo officialBuild=true >> local.properties
-          echo storePassword='${{ secrets.KEY_STORE_PASSWORD }}' >> local.properties
-          echo keyAlias='${{ secrets.ALIAS }}' >> local.properties
-          echo keyPassword='${{ secrets.ALIAS_KEY_PASSWORD }}' >> local.properties
-          echo fileDir=`pwd`/key.jks >> local.properties
-          echo crowdinProjectId='${{ secrets.CROWDIN_PROJECT_ID }}' >> local.properties
-          echo crowdinApiKey='${{ secrets.CROWDIN_LIST_MEMBERS_API_TOKEN }}' >> local.properties
-          echo "${{ secrets.KEY_STORE }}" | base64 --decode > key.jks
+          touch local.properties
+          if [ -n "${{ secrets.KEY_STORE }}" ]; then
+            echo officialBuild=true >> local.properties
+            echo storePassword='${{ secrets.KEY_STORE_PASSWORD }}' >> local.properties
+            echo keyAlias='${{ secrets.ALIAS }}' >> local.properties
+            echo keyPassword='${{ secrets.ALIAS_KEY_PASSWORD }}' >> local.properties
+            echo fileDir=`pwd`/key.jks >> local.properties
+            echo crowdinProjectId='${{ secrets.CROWDIN_PROJECT_ID }}' >> local.properties
+            echo crowdinApiKey='${{ secrets.CROWDIN_LIST_MEMBERS_API_TOKEN }}' >> local.properties
+            echo "${{ secrets.KEY_STORE }}" | base64 --decode > key.jks
+          else
+            mkdir -p ~/.android
+            if [ ! -f ~/.android/debug.keystore ]; then
+              keytool -genkey -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
 
       - name: Cache gradle
         uses: actions/cache@v6
@@ -109,6 +117,7 @@ jobs:
           path: ${{ steps.buildModule.outputs.debugFile }}
 
       - name: Upload to GitHub release
+        if: ${{ secrets.KEY_STORE != '' }}
         uses: softprops/action-gh-release@v3
         with:
           fail_on_unmatched_files: true
@@ -122,7 +131,7 @@ jobs:
           tag_name: oss-${{ steps.buildModule.outputs.ossNum }}
 
       - name: Post to channel
-        if: ${{ github.event_name != 'pull_request' && success() && github.ref == 'refs/heads/master' }}
+        if: ${{ github.event_name != 'pull_request' && success() && github.ref == 'refs/heads/master' && secrets.TELEGRAM_TOKEN != '' }}
         env:
           CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL }}
           BOT_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -132,4 +141,4 @@ jobs:
           export release=${{ steps.buildModule.outputs.releaseFile }}
           export debug=${{ steps.buildModule.outputs.debugFile }}
           ESCAPED=`python3 -c 'import json,os,urllib.parse; msg = json.dumps(os.environ["COMMIT_MESSAGE"]); print(urllib.parse.quote(msg if len(msg) <= 1024 else json.dumps(os.environ["COMMIT_URL"])))'`
-          curl -v "https://api.telegram.org/bot${BOT_TOKEN}/sendMediaGroup?chat_id=${CHANNEL_ID}&media=%5B%7B%22type%22:%22document%22,%20%22media%22:%22attach://release%22%7D,%7B%22type%22:%22document%22,%20%22media%22:%22attach://debug%22,%22caption%22:${ESCAPED}%7D%5D"  -F release="@$release" -F debug="@$debug"
+          curl -v "https://api.telegram.org/bot${BOT_TOKEN}/sendMediaGroup?chat_id=${CHANNEL_ID}&media=%5B%7B%22type%22:%22document%22,%20%22media%22:%22attach://release%22%7D,%7B%22type%22:%22document%22,%20%22media%22:%22attach://debug%22,%20%22caption%22:${ESCAPED}%7D%5D"  -F release="@$release" -F debug="@$debug"
